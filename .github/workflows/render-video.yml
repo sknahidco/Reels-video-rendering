@@ -1,0 +1,155 @@
+name: Shruti Cloud 60FPS Video Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_title:
+        description: 'Output video title'
+        required: false
+        default: 'shruti_video'
+      aspect_ratio:
+        description: 'Aspect ratio (9:16, 16:9, or 1:1)'
+        required: false
+        default: '9:16'
+      fps:
+        description: 'Frames per second (30 or 60)'
+        required: false
+        default: '60'
+      resolution:
+        description: 'Resolution (720p, 1080p, or 1440p)'
+        required: false
+        default: '1080p'
+      payload_b64:
+        description: 'Optional Base64 JSON payload sent from Shruti Studio'
+        required: false
+        default: ''
+      burn_srt:
+        description: 'Burn SRT subtitles into video (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shruti-video-render-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and Bengali Unicode fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-beng
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright & Chromium
+        run: |
+          npm init -y > /dev/null 2>&1 || true
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Prepare scene HTML, SRT, and target dimensions
+        id: prep
+        env:
+          PAYLOAD_B64: ${{ inputs.payload_b64 }}
+          ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+          RESOLUTION: ${{ inputs.resolution }}
+          INPUT_FPS: ${{ inputs.fps }}
+          INPUT_BURN_SRT: ${{ inputs.burn_srt }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const aspect = (process.env.ASPECT_RATIO || "9:16").trim();
+            const res = (process.env.RESOLUTION || "1080p").trim().toLowerCase();
+            const shortSide = res === "720p" ? 720 : (res === "1440p" ? 1440 : 1080);
+            const longSide = res === "720p" ? 1280 : (res === "1440p" ? 2560 : 1920);
+            let width = shortSide, height = longSide;
+            if (aspect === "16:9") { width = longSide; height = shortSide; }
+            else if (aspect === "1:1") { width = shortSide; height = shortSide; }
+
+            let fps = parseInt(process.env.INPUT_FPS || "60", 10);
+            if (fps !== 30 && fps !== 60) fps = 60;
+
+            let htmlPath = "cloud-render/scene.html";
+            let srtPath = "cloud-render/subtitles.srt";
+            let durationSec = 0;
+
+            const b64 = (process.env.PAYLOAD_B64 || "").trim();
+            if (b64.length > 0) {
+              try {
+                const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+                if (payload.width && payload.height) {
+                  width = Number(payload.width);
+                  height = Number(payload.height);
+                }
+                if (payload.fps) {
+                  fps = Number(payload.fps) === 30 ? 30 : 60;
+                }
+                if (payload.durationMs && Number(payload.durationMs) > 0) {
+                  durationSec = Number(payload.durationMs) / 1000;
+                }
+                if (payload.animationCode && String(payload.animationCode).trim().length > 20) {
+                  fs.writeFileSync("cloud-render/payload_scene.html", String(payload.animationCode), "utf8");
+                  htmlPath = "cloud-render/payload_scene.html";
+                }
+                if (payload.srt && String(payload.srt).trim().length > 0) {
+                  fs.writeFileSync("cloud-render/payload_subtitles.srt", String(payload.srt), "utf8");
+                  srtPath = "cloud-render/payload_subtitles.srt";
+                }
+              } catch (e) {
+                console.warn("Could not decode payload_b64, falling back to repo files:", e.message);
+              }
+            }
+
+            if (!fs.existsSync(htmlPath)) {
+              throw new Error("No scene HTML found! Upload cloud-render/scene.html or send HTML from Shruti Studio.");
+            }
+
+            const audioPath = fs.existsSync("cloud-render/audio.mp3")
+              ? "cloud-render/audio.mp3"
+              : (fs.existsSync("cloud-render/audio.wav") ? "cloud-render/audio.wav" : "");
+
+            const burnSrt = (process.env.INPUT_BURN_SRT || "false").trim().toLowerCase() === "true";
+
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `width=${width}\n`);
+            fs.appendFileSync(out, `height=${height}\n`);
+            fs.appendFileSync(out, `fps=${fps}\n`);
+            fs.appendFileSync(out, `html_path=${htmlPath}\n`);
+            fs.appendFileSync(out, `srt_path=${srtPath}\n`);
+            fs.appendFileSync(out, `audio_path=${audioPath}\n`);
+            fs.appendFileSync(out, `duration_sec=${durationSec}\n`);
+            fs.appendFileSync(out, `burn_srt=${burnSrt}\n`);
+          '
+
+      - name: Render 60 FPS MP4
+        run: |
+          node cloud-render/render_playwright.mjs \
+            --html "${{ steps.prep.outputs.html_path }}" \
+            --width "${{ steps.prep.outputs.width }}" \
+            --height "${{ steps.prep.outputs.height }}" \
+            --fps "${{ steps.prep.outputs.fps }}" \
+            --duration "${{ steps.prep.outputs.duration_sec }}" \
+            --audio "${{ steps.prep.outputs.audio_path }}" \
+            --srt "${{ steps.prep.outputs.srt_path }}" \
+            --burn-srt "${{ steps.prep.outputs.burn_srt }}" \
+            --out output_60fps.mp4
+
+      - name: Upload rendered MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shruti-video-60fps
+          path: output_60fps.mp4
+          retention-days: 14
