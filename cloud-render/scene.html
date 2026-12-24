@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <title>Shruti Studio Cloud Scene</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000000; color: #FFFFFF;
+      font-family: 'Noto Sans Bengali', sans-serif;
+      overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .stage {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      text-align: center; padding: 8%;
+      background: radial-gradient(circle at 50% 40%, #2D1052 0%, #000000 72%);
+    }
+    .ring {
+      width: 220px; height: 220px; border-radius: 50%;
+      border: 6px solid #A855F7;
+      box-shadow: 0 0 60px rgba(168, 85, 247, 0.45), inset 0 0 40px rgba(255, 138, 43, 0.3);
+      margin-bottom: 48px;
+    }
+    h1 { font-size: 64px; font-weight: 700; margin-bottom: 20px; }
+    p { font-size: 36px; color: #FF8A2B; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div id="ring" class="ring"></div>
+    <h1 id="title">শ্রুতি স্টুডিও ক্লাউড</h1>
+    <p id="subtitle">৬০ FPS ভিডিও রেন্ডার সফল!</p>
+  </div>
+  <script>
+    window.TOTAL_DURATION_SEC = 5;
+    window.setFrame = function(frame, fps) {
+      const t = frame / fps;
+      const pulse = 1 + Math.sin(t * Math.PI * 2) * 0.08;
+      const fade = Math.min(1, t / 0.6);
+      document.getElementById('ring').style.transform = `scale(${pulse}) rotate(${t * 36}deg)`;
+      document.getElementById('title').style.opacity = fade;
+      document.getElementById('title').style.transform = `translateY(${(1 - fade) * 30}px)`;
+      document.getElementById('subtitle').style.opacity = Math.max(0, Math.min(1, (t - 0.3) / 0.6));
+    };
+    window.setFrame(0, 60);
+  </script>
+</body>
+</html>
